@@ -1,76 +1,97 @@
-# THINGS TO CLARIFY FOR LOGBOOK
-#   1. Setup stuff
-#       - The command that makes a ROS2 package (the one we did for my_controller),
-#         what are the arguments used? How does that work?
-#       - The thing I added to the setup.py in the package, the 'entry point,' what is
-#         that?
-#   2. Controller content
-#       - Explain the command that runs this controller. What does it mean to run this?
-#         Are the other packages not also being run? What's the difference?
-#       - These dependencies that I created the package with, what is a dependency and
-#         what is rclpy and why do I have to import nodes and twist? I know it has to do with
-#         the topics this program is subscribed and publishing to, but specify exactly what
-#         the imports are.
-#       - Why does the controller class take a Node argument? Is that what's going on, or
-#         is it something else?
-#       - Do all controller classes need an __init__(self) function? What would you call this?
-#         What does it do? And what is that super().__init__('my_controller') doing?
-#       - What is the 1 at the end of the self.create_publisher doing?
-#       - What stuff needs a self. and what doesn't? I believe I see that all variables
-#         attached to the my_controller object have self., but why does self.create_publisher
-#         need one, and any of the other functions used?
-#       - What does t_mark do/represent?
-#       - Is Twist a datatype? Is it specific to ROS2?
-#       - What are clocks? Does every node get a clock? Does it take information from
-#         Gazebo? How accurate is it?
-#       - Explain create_timer(0.1, self.tick). What does that mean/do?
-#       - What does the elapsed function do? How does any of that stuff work? Is it finding
-#         the difference between the node creation time and the current time? What is .nanosecond
-#         doing then? Why rescale to 1*e-9? Wouldn't that just make computing harder?
-#       - Why do we need to pass self as a parameter for elapsed and send_score? Can
-#         we not access self.score_pub without it? Is 'plate' a variables that represents
-#         which clue board we're looking at, and 'guess' is what we think the text is?
-#       - Why send a pointless guess at the beginning? Is that just a test to see if it works?
-#         And why do we not pass something into the self parameter?
-#       - Explain logic of tick function and all of main (including why need args=)
-#   3. Else
-#       - Do I need to rebuild every time I make changes to anything? When do I rebuild? 
-#       - Can I make aliases to speed things up? Where do they go?
+import subprocess
 
+import cv2
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist
-from std_msgs.msg import String
-import subprocess
 from sensor_msgs.msg import Image
+from std_msgs.msg import String
 from cv_bridge import CvBridge
-import cv2
+
+from .lane_follower import LaneFollower
 from .driving_state_machine import DrivingStateMachine
 from .detectors import isCrosswalkAhead
+from .board_detector import extract_banner
+from .char_reader import CharReader
+from .board_voter import BoardVoter
+from .second_board_tracker import SecondBoardTracker  
+from .third_board_tracker import ThirdBoardTracker
+from .dirt_follower import DirtFollower
+from .dirt_board_tracker import DirtBoardTracker
 
-TEAM = 'AandA'
-PASSWORD = 'password'
+# ---------------- Competition settings ----------------
+TEAM = 'AandA'             # max 8 characters, no spaces
+PASSWORD = 'password'      # max 8 characters, no spaces
+
+START_DELAY = 2.0          # sim seconds after startup before the timer starts (needs at least 1)
+ROUND_LENGTH = 230.0       # stop the timer after this many sim seconds (round is 4 minutes)
+NUM_CLUES = 8
+
+MIN_BOARD_AREA = 10000     # smallest board (pixels) worth reading
+BOARD_TIMEOUT = 3.0        # seconds without a board before its vote is submitted
+
+
+SHOW_DEBUG = True          # show the debug video window
 
 class MyController(Node):
     def __init__(self):
         super().__init__('my_controller')
+
+        # Publishers and the camera subscription
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 1)
         self.score_pub = self.create_publisher(String, '/score_tracker', 1)
-        self.t0 = self.get_clock().now()
-        self.state = 'WAIT'
-        self.t_mark = 0.0
-        self.timer = self.create_timer(0.1, self.tick)
-        #self.teleport(-5.5, 0.4, 80)
+        self.create_subscription(Image, '/camera/image_raw',
+                                 self.image_callback, qos_profile_sensor_data)
 
+        # Vision tools (loading the CNN takes a few seconds, so this happens before the clock starts)
         self.bridge = CvBridge()
-        self.sm = DrivingStateMachine(crosswalk_detector=isCrosswalkAhead, nHits=6) #crosswalk searching
-        self.latest_frame = None
-        self.create_subscription(Image, '/camera/image_raw', self.image_callback, 1)
+        self.follower = LaneFollower()
+        # Decision layer: crosswalk, pedestrian, truck and roundabout logic. Shares the lane follower so the
+        # pid.reset() calls after the board trackers hand control back also reset it.
+        self.sm = DrivingStateMachine(crosswalk_detector=isCrosswalkAhead, nHits=6, follower=self.follower)
+        self.reader = CharReader()
+        
+        self.voter = BoardVoter(timeout=BOARD_TIMEOUT)
 
+        # Camera bookkeeping
+        self.latest_msg = None
+        self.frame_count = 0
+        self.last_processed = 0
+
+        # Run state
+        self.state = 'WAIT'            # WAIT -> DRIVE -> FINISH -> DONE
+        self.t_mark = 0.0
+        self.run_start = 0.0
+        self.submitted = {}            # clue_id -> value we sent
+        self.last_reading = ''
+
+        # Second board turn tracker system
+        self.tracker = SecondBoardTracker(self.reader, log=self.get_logger().info)
+        self.tracker_handled = False
+        self.last_angular = 0.0
+
+        # Third board turn tracker
+        self.tracker3 = ThirdBoardTracker(self.reader, log=self.get_logger().info)
+        self.tracker3_handled = False
+
+        # Dirt PID system
+        self.dirt = DirtFollower()
+        self.dirt_tracker = DirtBoardTracker(self.reader, log=self.get_logger().info)
+        self.dirt_tracker_handled = False
+        self.on_dirt = False    # for testing from the dirt; False for a full run
+
+        self.t0 = self.get_clock().now()
+        self.timer = self.create_timer(0.1, self.tick)
+
+    # ---------------- Small helpers ----------------
     def image_callback(self, msg):
-        self.latest_frame = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
+        # Just store it. Converting every frame would waste time.
+        self.latest_msg = msg
+        self.frame_count += 1
 
     def elapsed(self):
+        # How much time has passed since timer started
         return (self.get_clock().now() - self.t0).nanoseconds * 1e-9
 
     def send_score(self, plate, guess):
@@ -78,33 +99,194 @@ class MyController(Node):
         msg.data = f'{TEAM},{PASSWORD},{plate},{guess}'
         self.score_pub.publish(msg)
 
-    # TODO: IMPLEMENT
-    def take_photo(self):
-        return 0
+    def stop_robot(self):
+        self.cmd_pub.publish(Twist())
 
-    # TODO: Implement
-    def teleport(self, xlocation, ylocation, angle, zlocation = 0):
-        TELEPORT = "/home/fizzer/2026_competition_ws/src/tools/data_collection/teleport.sh"
+    def teleport(self, xlocation, ylocation, angle, zlocation=0):
+        """Development only: not for the competition run."""
+        TELEPORT = '/home/fizzer/2026_competition_ws/src/tools/data_collection/teleport.sh'
         cmd = ['bash', TELEPORT, str(xlocation), str(ylocation), str(angle), str(zlocation)]
         self.teleport_proc = subprocess.Popen(cmd)
-    
+
+    # ---------------- State machine logic ----------------
     def tick(self):
         t = self.elapsed()
-        if self.state == 'WAIT' and t > 5.0:
-            self.send_score(0, 'NA')
-            self.state = 'RUN'
+        if self.state == 'WAIT':
+            self.do_wait(t)
+        elif self.state == 'DRIVE':
+            self.do_drive(t)
+        elif self.state == 'FINISH':
+            self.do_finish(t)
+
+    def do_wait(self, t):
+        if t > START_DELAY:
+            self.send_score(0, 'NA')               # starts the competition timer
+            self.run_start = t
+            self.follower.pid.reset()
+            self.state = 'DRIVE'
+            self.get_logger().info('Timer started')
+
+    def do_drive(self, t):
+        # Done? (all clues submitted, or out of time)
+        if len(self.submitted) >= NUM_CLUES or (t - self.run_start) > ROUND_LENGTH:
+            self.submit_best()                     # don't lose a board we were still voting on
+            self.state = 'FINISH'
             self.t_mark = t
-        elif self.state == 'RUN':
-            if self.latest_frame is not None:
-                linear, angular = self.sm.step(self.latest_frame, t)
-                cmd = Twist()
-                cmd.linear.x = linear
-                cmd.angular.z = angular
-                self.cmd_pub.publish(cmd)
+            return
+
+        # Only work on a new camera frame
+        if self.latest_msg is None or self.frame_count == self.last_processed:
+            return
+        self.last_processed = self.frame_count
+        frame = self.bridge.imgmsg_to_cv2(self.latest_msg, 'bgr8')
+
+        if self.on_dirt:
+            self.do_dirt(frame, t)
+            return
+
+        override = self.tracker.step(frame, t, self.last_angular)
+
+        armed = len(self.submitted) >= 2
+        override3 = self.tracker3.step(frame, t, self.last_angular, armed)
+
+        if self.tracker3.finished and not self.tracker3_handled:
+            self.tracker3_handled = True
+            self.follower.pid.reset()
+            if self.tracker3.result:
+                self.submit_value(self.tracker3.result)
+
+        if override3 is not None:
+            cmd = Twist()
+            cmd.linear.x = override3[0]
+            cmd.angular.z = override3[1]
+            self.cmd_pub.publish(cmd)
+            self.show_debug(frame)
+            return
+
+        # Scan just ended: take control back and submit what it read
+        if self.tracker.finished and not self.tracker_handled:
+            self.tracker_handled = True
+            self.follower.pid.reset()
+            if self.tracker.result:
+                self.submit_value(self.tracker.result)
+
+        # While the scan is running, it drives
+        if override is not None:
+            cmd = Twist()
+            cmd.linear.x = override[0]
+            cmd.angular.z = override[1]
+            self.cmd_pub.publish(cmd)
+            self.show_debug(frame)
+            return
+        
+        debug = self.drive(frame, t)
+        self.look_for_board(frame, t, debug)
+        if self.voter.is_finished(t):
+            self.submit_best()
+        self.show_debug(debug)
+
+    def do_dirt(self, frame, t):
+        override = self.dirt_tracker.step(frame, t, self.last_angular)
+
+        if self.dirt_tracker.finished and not self.dirt_tracker_handled:
+            self.dirt_tracker_handled = True
+            self.dirt.reset()          # old line memory is wrong after the spin
+            self.last_angular = 0.0
+            if self.dirt_tracker.result:
+                self.submit_value(self.dirt_tracker.result)
+
+        if override is not None:
+            cmd = Twist()
+            cmd.linear.x, cmd.angular.z = float(override[0]), float(override[1])
+            self.cmd_pub.publish(cmd)
+            self.show_debug(frame)
+            return
+
+        linear, angular, debug = self.dirt.step(frame, t)
+        cmd = Twist()
+        cmd.linear.x, cmd.angular.z = float(linear), float(angular)
+        self.cmd_pub.publish(cmd)
+        self.last_angular = angular
+        self.look_for_board(frame, t, debug)
+        if self.voter.is_finished(t):
+            self.submit_best()
+        self.show_debug(debug)
+
+    def do_finish(self, t):
+        self.stop_robot()
+        if t - self.t_mark > 1.0:
+            self.send_score(-1, 'NA')              # stops the competition timer
+            self.state = 'DONE'
+            self.timer.cancel()
+            self.get_logger().info(f'Run finished. Submitted: {self.submitted}')
+
+    # ---------------- Steps inside DRIVE ----------------
+    def drive(self, frame, t):
+        linear, angular = self.sm.step(frame, t)        # lane following, crosswalk, truck/roundabout decisions
+        debug = self.sm.lastDebug if self.sm.lastDebug is not None else frame.copy()
+        cmd = Twist()
+        cmd.linear.x = linear
+        cmd.angular.z = angular
+        self.cmd_pub.publish(cmd)
+        self.last_angular = angular
+        return debug
+
+    def look_for_board(self, frame, t, debug):
+        banner, board = extract_banner(frame, MIN_BOARD_AREA)
+
+        if SHOW_DEBUG and board is not None:
+            x, y, w, h = board['bbox']
+            cv2.rectangle(debug, (x, y), (x + w, y + h), (0, 255, 0), 2)
+            cv2.putText(debug, self.last_reading, (x, max(15, y - 8)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+
+        if banner is None:
+            return                                  # no board big and clean enough to read
+
+        value = self.reader.read(banner)
+        self.voter.add(value, t)
+        if value is not None:
+            self.last_reading = value
+
+
+    def submit_best(self):
+        if self.voter.last_seen is None:
+            return
+        value = self.voter.best()
+        self.voter.reset()
+        if value is None:
+            self.get_logger().info('Board left view, too few readings to submit')
+            return
+        self.submit_value(value)
+
+    def submit_value(self, value):
+        clue_id = len(self.submitted) + 1
+        if clue_id > NUM_CLUES:
+            return
+        if value in self.submitted.values():
+            return
+        self.send_score(clue_id, value)
+        self.submitted[clue_id] = value
+        self.get_logger().info(f'Submitted clue {clue_id}: {value}')
+
+    def show_debug(self, debug):
+        if SHOW_DEBUG:
+            cv2.imshow('lane', debug)
+            cv2.waitKey(1)
+
 
 def main(args=None):
     rclpy.init(args=args)
     node = MyController()
-    rclpy.spin(node)
-    node.destroy_node()
-    rclpy.shutdown()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            node.stop_robot()
+        except Exception:
+            pass                                    # the ROS context may already be shut down
+        cv2.destroyAllWindows()
+        node.destroy_node()
+        rclpy.try_shutdown()
