@@ -6,13 +6,14 @@ import numpy as np
 from cv_bridge import CvBridge
 
 
+## ----------- crosswalk detection -------------
+
 # Helper function
 # using cv2.contourArea excludes stripes that are 1 pixel tall so we can't use that 
 def pixel_area(c, shape):
     m = np.zeros(shape, np.uint8)
     cv2.drawContours(m, [c], -1, 255, thickness=cv2.FILLED)
     return cv2.countNonZero(m)
-
 
 def isCrosswalkAhead(frame, thresholdLen=100, maxAspectRatio = 1/5, maxSlope = 10):  
 
@@ -76,21 +77,38 @@ def isCrosswalkAhead(frame, thresholdLen=100, maxAspectRatio = 1/5, maxSlope = 1
     return False 
 
 
-
-
-
-
-
-
-
-
-
 def pedestrian_in_crosswalk(frame):   # True/False
+    # TO DO ?? 
     return False 
 
 
+## ----------- truck motion detection -------------
+
+# helper functions: 
+
+# frame pre-processing 
+
+# centroid calculation/weighted centroid average identification 
+
+# frame differencing 
+
+
+# main function 
 def truck_in_view(frame):             # (found, left-right position, size)
     return (found, pos, size)
+
+
+
+
+
+
+
+
+# ------------ ?? -----------##
+
+
+
+
 
 def yoda_in_view(frame):              # (found, left-right position, size)
     return (found, pos, size)
