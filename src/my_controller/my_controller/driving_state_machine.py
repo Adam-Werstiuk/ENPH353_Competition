@@ -32,7 +32,7 @@ ROUNDABOUT_STOP_POSE = (-4.0, 1.4, 0.0)
 
 class DrivingStateMachine:
 
-    def __init__(self, crosswalk_detector=None, nHits=5, crosswalkTimeoutSec=15.0, crosswalkSettleSec=0.5,
+    def __init__(self, crosswalk_detector=None, nHits=5, crosswalkTimeoutSec=15.0, crosswalkSettleSec=0.2,
                  alignTolDeg=1.5, alignHits=3, alignKp=2.0, alignMinTurn=0.15, alignMaxTurn=0.6, alignTimeoutSec=8.0,
                  roundaboutHits=5, roundaboutSlowRadius=0.6, roundaboutStopRadius=0.08, roundaboutYawTolDeg=3.0, roundaboutAlignTimeoutSec=4.0, roundaboutSearchStartDelay=25.0, roundaboutFallbackSec=30.0, truckSettleSec=0.5, truckTimeoutSec=40.0):
         # detectors 
