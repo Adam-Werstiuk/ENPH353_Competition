@@ -10,6 +10,8 @@ from std_msgs.msg import String
 from cv_bridge import CvBridge
 
 from .lane_follower import LaneFollower
+from .driving_state_machine import DrivingStateMachine
+from .detectors import isCrosswalkAhead
 from .board_detector import extract_banner
 from .char_reader import CharReader
 from .board_voter import BoardVoter
@@ -45,6 +47,9 @@ class MyController(Node):
         # Vision tools (loading the CNN takes a few seconds, so this happens before the clock starts)
         self.bridge = CvBridge()
         self.follower = LaneFollower()
+        # Decision layer: crosswalk, pedestrian, truck and roundabout logic. Shares the lane follower so the
+        # pid.reset() calls after the board trackers hand control back also reset it.
+        self.sm = DrivingStateMachine(crosswalk_detector=isCrosswalkAhead, nHits=6, follower=self.follower)
         self.reader = CharReader()
         
         self.voter = BoardVoter(timeout=BOARD_TIMEOUT)
@@ -217,7 +222,8 @@ class MyController(Node):
 
     # ---------------- Steps inside DRIVE ----------------
     def drive(self, frame, t):
-        linear, angular, debug = self.follower.step(frame, t)
+        linear, angular = self.sm.step(frame, t)        # lane following, crosswalk, truck/roundabout decisions
+        debug = self.sm.lastDebug if self.sm.lastDebug is not None else frame.copy()
         cmd = Twist()
         cmd.linear.x = linear
         cmd.angular.z = angular
