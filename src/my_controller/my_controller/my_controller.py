@@ -49,7 +49,7 @@ class MyController(Node):
         self.follower = LaneFollower()
         # Decision layer: crosswalk, pedestrian, truck and roundabout logic. Shares the lane follower so the
         # pid.reset() calls after the board trackers hand control back also reset it.
-        self.sm = DrivingStateMachine(crosswalk_detector=isCrosswalkAhead, nHits=6, follower=self.follower)
+        self.sm = DrivingStateMachine(crosswalk_detector=isCrosswalkAhead, nHits=4, follower=self.follower)
         self.reader = CharReader()
         
         self.voter = BoardVoter(timeout=BOARD_TIMEOUT)
@@ -152,6 +152,7 @@ class MyController(Node):
         if self.tracker3.finished and not self.tracker3_handled:
             self.tracker3_handled = True
             self.follower.pid.reset()
+            self.sm.onThirdBoardRead(t)          # starts the timed approach to the roundabout
             if self.tracker3.result:
                 self.submit_value(self.tracker3.result)
 
@@ -253,13 +254,14 @@ class MyController(Node):
         if self.voter.last_seen is None:
             return
         value = self.voter.best()
+        read_time = self.voter.last_seen            # when the board was last in view (the voter only submits ~3 s later)
         self.voter.reset()
         if value is None:
             self.get_logger().info('Board left view, too few readings to submit')
             return
-        self.submit_value(value)
+        self.submit_value(value, read_time)
 
-    def submit_value(self, value):
+    def submit_value(self, value, read_time=None):
         clue_id = len(self.submitted) + 1
         if clue_id > NUM_CLUES:
             return
@@ -267,6 +269,9 @@ class MyController(Node):
             return
         self.send_score(clue_id, value)
         self.submitted[clue_id] = value
+        if clue_id == 3:
+            # third board read by any route (tracker or normal reader): start the timed approach to the roundabout
+            self.sm.onThirdBoardRead(self.elapsed(), read_time)
         self.get_logger().info(f'Submitted clue {clue_id}: {value}')
 
     def show_debug(self, debug):
