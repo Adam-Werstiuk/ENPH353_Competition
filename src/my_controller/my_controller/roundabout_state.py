@@ -12,13 +12,14 @@ class Roundabout_State(Enum):
 
 class RoundaboutStateMachine: 
 
-    def __init__(self, enterSec=0.5, turnSec = 1.25, exitSec=2, minRingSec=5, nHits=5):  
+    def __init__(self, enterSec=3.0, turnSec = 0.3, exitSec=0.3, minRingSec=5, nHits=5):  
 
         self.state = Roundabout_State.ENTER
         self.follower = CurbFollower()
         self.timeInState = None
         self.exit_hits = 0
         self.enterSec = enterSec        # how long to turn left to get onto the ring 
+        self.turnSec = turnSec 
         self.exitSec = exitSec          # how long to turn left onto the exit road 
         self.minRingSec = minRingSec    # don't look for the exit before this much time on the ring 
         self.nHits = nHits    

@@ -117,7 +117,7 @@ def binarize(diff, thresh_val=50, kernelSize=9):
     return cv2.GaussianBlur(bw, (kernelSize, kernelSize), 0)
 
 # motion detection function. Only works if robot is stopped. --------------------------------
-def motion_in_view(frame, prevFrame=None):             # (found, left-right position, size)
+def motion_in_view(frame, prevFrame=None, minArea=100):             # (found, left-right position, size)
 
     found = False
 
@@ -127,7 +127,7 @@ def motion_in_view(frame, prevFrame=None):             # (found, left-right posi
     gb = preprocess(frame) #apply Gaussian Blur to the current and previous frames 
     gb_prev = preprocess(prevFrame)
     diff = cv2.absdiff(gb_prev, gb)
-    position, mask, area = motion_centroid(binarize(diff)) # apply gb again and binarize before finding the centroid location 
+    position, mask, area = motion_centroid(binarize(diff), minArea) # apply gb again and binarize before finding the centroid location 
 
     if position is not None: 
 
@@ -171,11 +171,16 @@ def resetPedestrianWait(state):
     state.pedestrianSeenMoving = False
     state.pedestrianLastMotionTime = None
 
-def isCrosswalkClear(frame, prevFrame, state, t, stillSec=0.2):
+# Smallest blob of motion (pixels) that counts as the pedestrian. The truck moving far away in the background makes
+# much smaller blobs, so this keeps it from being mistaken for the pedestrian.
+PEDESTRIAN_MIN_AREA = 5000
+
+def isCrosswalkClear(frame, prevFrame, state, t, stillSec=0.2, minArea=PEDESTRIAN_MIN_AREA):
     # True once the pedestrian has been seen moving and has then stayed still for stillSec seconds.
     # (It pauses ~2 s at each end of the crosswalk.) Only works if the robot is stopped."""
 
-    found, position, area = motion_in_view(frame, prevFrame)
+    found, position, area = motion_in_view(frame, prevFrame, minArea)
+    state.lastMotion = (found, position, area)       # kept for the debug print in the state machine
 
     if found:                               # pedestrian is moving right now: keep waiting
         state.pedestrianSeenMoving = True
@@ -195,21 +200,6 @@ def isCrosswalkClear(frame, prevFrame, state, t, stillSec=0.2):
 ## ----------- truck motion detection -------------
 
 # helper functions ----------------------------
-
-def isRoundaboutAhead(frame, threshVal=75, gapCloseSize=25, minHeight=150, minFillFrac=0.9):
-
-    grayFrame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    _, thresh = cv2.threshold(grayFrame, threshVal, 255, cv2.THRESH_BINARY_INV)   # road = white
-
-    # close gaps (truck tire outlines, etc.)
-    closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, np.ones((1, gapCloseSize), np.uint8))
-
-    # the bottom minHeight rows: is it (nearly) all road across the whole width?
-    h, w = closed.shape
-    strip = closed[h - minHeight:, :]
-    fillFrac = cv2.countNonZero(strip) / strip.size
-    return fillFrac >= minFillFrac
-
 
 # calibration constants. The lap time comes from the truck's script (about 6.3 m loop at 0.5 m/s).
 # The two "SEC_FROM" numbers are seconds until the truck reaches the robot's entry point
@@ -246,6 +236,7 @@ def isRoundaboutOpen(frame, prevFrame, state, minAreaNear=8000, minAreaFar=100, 
     #    the entry is greater than robotTime (the time the robot takes to circle) + bufferTimeSec
 
     found, position, area = motion_in_view(frame, prevFrame)
+    state.lastMotion = (found, position, area)       # so the debug window can draw the centroid
 
     if not found:
         if state.truckWasNear:           # 2) it was close, and now looks gone...
