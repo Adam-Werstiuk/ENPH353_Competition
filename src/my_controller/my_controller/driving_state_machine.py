@@ -206,7 +206,7 @@ class DrivingStateMachine:
             return 0.0, 0.0
 
         if self.state == State.CROSSWALK_CROSS: # tested 
-            if t - self.t_mark > 0.65:
+            if t - self.t_mark > 1.3:
                 self.crosswalkDone = True
                 self._go(State.LANE_FOLLOW, t)
             return 1.0, 0.0

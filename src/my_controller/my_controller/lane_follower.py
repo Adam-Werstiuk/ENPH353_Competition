@@ -50,9 +50,9 @@ class LaneFollower:
         self.pid = PID(kp=2, ki=0.0, kd=0.3)
 
         # Speed limits (m/s) and turn limit (rad/s), guesses
-        self.max_speed = 0.7
+        self.max_speed = 0.6 # used to be 0.7 but it's a bit fast. 
         self.min_speed = 0.15
-        self.max_turn = 3.8 # used to be 4.0 
+        self.max_turn = 3.6 # used to be 4.0 
 
         self.last_angular = 0.0
 
