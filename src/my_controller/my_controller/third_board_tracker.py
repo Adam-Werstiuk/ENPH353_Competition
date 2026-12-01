@@ -95,8 +95,11 @@ class ThirdBoardTracker:
             self.log('Board seen after the turn, starting third board sequence')
             self.state = 'SETTLE'
             self.t_mark = t
-        else:
-            self.log('No board seen after turn')
+        elif t - self.turn_seen_at > BOARD_LOOK_TIME:
+            # Fallback: the big turn happened but no board showed up. Stop watching; the controller treats a finished
+            # tracker as "third board done" and starts the roundabout approach (result stays None, nothing submitted).
+            self.log('No board seen after the big turn, giving up on the board and moving on')
+            self.shut_down()
 
     # ---------------- The sequence ----------------
     def do_settle(self, t):

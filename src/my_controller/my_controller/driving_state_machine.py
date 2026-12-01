@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from .lane_follower import LaneFollower
-from .detectors import isCrosswalkAhead, crosswalkAngle, resetPedestrianWait, isCrosswalkClear, isRoundaboutOpen
+from .detectors import isCrosswalkAhead, crosswalkAngle, resetPedestrianWait, isCrosswalkClear, isRoundaboutOpen, whiteLineAngle
 from .roundabout_state import RoundaboutStateMachine, Roundabout_State
 
 
@@ -18,6 +18,7 @@ class State(Enum):
     CROSSWALK_ALIGN = auto()  # stopped, turning in place until the crosswalk stripes are horizontal in the image
     CROSSWALK_STOP = auto()   # stopped at the crosswalk, waiting for the pedestrian to clear
     CROSSWALK_CROSS = auto()  # driving straight across the crosswalk
+    APPROACH_ROUNDABOUT = auto()  # stopped linearly, turning left until the white border line of the roundabout entrance is horizontal
     TRUCK_DETECTION = auto() # robot stops at the roundabout entrance and waits for the truck 
     ROUNDABOUT = auto() # robot drives through the roundabout 
     DONE = auto()
@@ -26,8 +27,9 @@ class State(Enum):
 class DrivingStateMachine:
 
     def __init__(self, follower=None, crosswalk_detector=None, nHits=5, crosswalkTimeoutSec=15.0, crosswalkSettleSec=0.1, debugCrosswalk=True,
-                 alignTolDeg=1.5, alignHits=3, alignKp=2.0, alignMinTurn=0.15, alignMaxTurn=0.6, alignTimeoutSec=8.0,
-                 roundaboutApproachSec=2.0, enterSec=3.0, turnSec=0.3, exitSec=0.3, minRingSec=5, truckSettleSec=0.5, truckTimeoutSec=40.0):
+                 alignTolDeg=2.0, alignHits=2.0, alignKp=2.0, alignMinTurn=0.15, alignMaxTurn=0.6, alignTimeoutSec=3.0,
+                 minTurnTimeToRoundabout=0.75, leftTurnAngular=0.3, approachTurnSpeed=0.15, approachMinDeg=-1.0, approachMaxDeg=10.0,
+                 approachTimeoutSec=10.0, approachSpeed=0.3, enterSec=3.0, turnSec=0.3, exitSec=0.3, minRingSec=5, truckSettleSec=0.5, truckTimeoutSec=40.0):
         # detectors 
         self.follower = follower or LaneFollower()
         self.lastDebug = None       # debug image from the lane follower on the last frame (None when it was not the one driving)
@@ -38,6 +40,8 @@ class DrivingStateMachine:
         self.crosswalk_hits = 0     # how many detections in a row we have seen so far
         self.pedestrianSeenMoving = False
         self.pedestrianLastMotionTime = None
+        self.pedestrianLastX = None
+        self.pedestrianMotionStart = None
         self.crosswalkTimeoutSec = crosswalkTimeoutSec   # give up waiting and cross anyway after this long
         self.crosswalkSettleSec = crosswalkSettleSec     # after stopping, ignore motion for this long (the braking itself looks like motion)
         self.alignTolDeg = alignTolDeg            # stripes count as horizontal when within this many degrees
@@ -52,12 +56,21 @@ class DrivingStateMachine:
         self.crosswalkDone = False                       # there is only one crosswalk: once crossed, stop looking for it
         self.prevFrame = None       # the previous camera frame, for motion detection
 
-        # roundabout stuff. Once the third board has been read, lane follow for roundaboutApproachSec, stop, watch the
-        # truck, then drive into the roundabout by hand: drive straight for enterSec, then turn left for turnSec, then
-        # follow the curb (these are passed on to RoundaboutStateMachine; see roundabout_state.py for what each does).
-        self.roundaboutApproachSec = roundaboutApproachSec # lane follow this long after the third board before stopping
+        # roundabout stuff. Once the third board has been read (or the big turn happened with no board), keep lane
+        # following until the lane follower has been turning left for minTurnTimeToRoundabout seconds, then stop driving
+        # forward and turn left until the white border line of the entrance is horizontal (APPROACH_ROUNDABOUT), then
+        # watch the truck, then drive into the roundabout by hand: drive straight for enterSec, then turn left for
+        # turnSec, then follow the curb (these are passed on to RoundaboutStateMachine; see roundabout_state.py).
+        self.minTurnTimeToRoundabout = minTurnTimeToRoundabout   # lane follower must be turning left this long to count as "the turn"
+        self.leftTurnAngular = leftTurnAngular    # lane follower angular.z (rad/s) above this = turning left
+        self.approachTurnSpeed = approachTurnSpeed   # rad/s, how fast to turn left while lining up with the white line
+        self.approachMinDeg = approachMinDeg      # white line counts as lined up when its tilt is between approachMinDeg...
+        self.approachMaxDeg = approachMaxDeg      # ...and approachMaxDeg (positive = slopes down to the right in the image)
+        self.approachTimeoutSec = approachTimeoutSec  # give up lining up (and go on to the truck check) after this long
+        self.approachSpeed = approachSpeed        # m/s forward while turning left to line up with the white line
+        self.leftTurnStart = None                 # when the current run of left turning began (None = not turning left)
         self.roundaboutOptions = dict(enterSec=enterSec, turnSec=turnSec, exitSec=exitSec, minRingSec=minRingSec)
-        self.roundaboutApproachStart = None       # time the third board was read (None = not read yet)
+        self.roundaboutApproachStart = None       # time the third board was read / the big turn finished (None = not yet)
         self.roundaboutDone = False               # there is only one roundabout: once through it, never look for it again
         self.roundabout = None                    # the RoundaboutStateMachine, created fresh each time we enter ROUNDABOUT
 
@@ -78,14 +91,14 @@ class DrivingStateMachine:
         self.t_mark = t
 
     def onThirdBoardRead(self, tNow, tRead=None):
-        """Call when the third board has been read, either by ThirdBoardTracker finishing or by the normal reader
-        submitting clue 3. tRead = when the board was actually last in view (the normal reader only submits ~3 s
-        later); the approach time is measured from then. Only the first call counts."""
+        """Call when the third board is done: ThirdBoardTracker finished (read it, or gave up after the big turn with no
+        board), or the normal reader submitted clue 3. From now on the first sustained left turn in lane following
+        starts the roundabout approach. (tRead is kept only for the old call signature.) Only the first call counts."""
         if self.roundaboutDone or self.roundaboutApproachStart is not None:
             return
-        self.roundaboutApproachStart = tNow if tRead is None else tRead
-        print(f"[roundabout] third board read at t={self.roundaboutApproachStart:.2f}s (now t={tNow:.2f}s), lane following until "
-              f"{self.roundaboutApproachStart + self.roundaboutApproachSec:.2f}s then stopping")
+        self.roundaboutApproachStart = tNow
+        self.leftTurnStart = None
+        print(f"[roundabout] third board done at t={tNow:.2f}s, waiting for a left turn of >= {self.minTurnTimeToRoundabout:.1f}s")
 
     def step(self, frame, t):
         """Returns (linear, angular) for this frame. t = elapsed seconds."""
@@ -127,25 +140,25 @@ class DrivingStateMachine:
 
             if self.crosswalk_hits >= self.nHits:
                 self.crosswalk_hits = 0   # start fresh for the next time we are in LANE_FOLLOW
-                # TEMP: crosswalk alignment disabled. To turn it back on, uncomment the next two lines and delete the
-                # three lines under "TEMP: skip alignment".
-                # self.align_hits = 0
-                # self._go(State.CROSSWALK_ALIGN, t)
-                # TEMP: skip alignment, go straight to waiting for the pedestrian
-                resetPedestrianWait(self)
-                self._go(State.CROSSWALK_STOP, t)
-                return 0.0, 0.0
-
-            # third board has been read: after roundaboutApproachSec of lane following, stop and watch the truck
-            approaching = self.roundaboutApproachStart is not None and not self.roundaboutDone
-            if approaching and t - self.roundaboutApproachStart >= self.roundaboutApproachSec:
-                print("[roundabout] stopped, watching the truck")
-                self.truckWasNear = False
-                self.truckGoneCount = 0
-                self._go(State.TRUCK_DETECTION, t)
+                self.align_hits = 0
+                self._go(State.CROSSWALK_ALIGN, t)
                 return 0.0, 0.0
 
             linear, angular, self.lastDebug = self.follower.step(frame, t)
+
+            # third board done: once the lane follower has been turning left for minTurnTimeToRoundabout, stop driving
+            # forward and line up with the roundabout entrance
+            if self.roundaboutApproachStart is not None and not self.roundaboutDone:
+                if angular > self.leftTurnAngular:
+                    if self.leftTurnStart is None:
+                        self.leftTurnStart = t
+                    if t - self.leftTurnStart >= self.minTurnTimeToRoundabout:
+                        print("[roundabout] left turn detected, turning to face the white line")
+                        self.leftTurnStart = None
+                        self._go(State.APPROACH_ROUNDABOUT, t)
+                        return self.approachSpeed, self.approachTurnSpeed
+                else:
+                    self.leftTurnStart = None
             return linear, angular
 
         if self.state == State.CROSSWALK_ALIGN:
@@ -196,7 +209,23 @@ class DrivingStateMachine:
             if t - self.t_mark > 0.65:
                 self.crosswalkDone = True
                 self._go(State.LANE_FOLLOW, t)
-            return 0.8, 0.0
+            return 1.0, 0.0
+
+        if self.state == State.APPROACH_ROUNDABOUT:
+            # creep forward (approachSpeed) while turning left (ccw) until the white border line is flat across the image
+            self.lastDebug = frame.copy()                      # draw the detected flat line on the camera view
+            angle = whiteLineAngle(frame, debug=self.lastDebug)
+            cv2.putText(self.lastDebug, 'tilt ' + ('-' if angle is None else f'{angle:+.1f} deg'), (10, 25),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+            aligned = angle is not None and self.approachMinDeg <= angle <= self.approachMaxDeg
+            if aligned or t - self.t_mark > self.approachTimeoutSec:
+                why = f"white line flat (tilt {angle:+.1f} deg)" if aligned else f"timeout after {self.approachTimeoutSec:.0f}s"
+                print(f"[roundabout] {why}, stopped, watching the truck")
+                self.truckWasNear = False
+                self.truckGoneCount = 0
+                self._go(State.TRUCK_DETECTION, t)
+                return 0.0, 0.0
+            return self.approachSpeed, self.approachTurnSpeed
 
         if self.state == State.TRUCK_DETECTION:
             # stopped at the roundabout entrance, watching the truck (the motion detector needs the robot to be still)

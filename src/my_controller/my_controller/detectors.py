@@ -170,27 +170,33 @@ def resetPedestrianWait(state):
     # Forget what we saw at the last crosswalk.
     state.pedestrianSeenMoving = False
     state.pedestrianLastMotionTime = None
+    state.pedestrianMotionStart = None    # when the current unbroken run of motion began
+    state.pedestrianLastX = None          # where the pedestrian was last seen moving (0 = left edge of image, 1 = right edge)
 
-# Smallest blob of motion (pixels) that counts as the pedestrian. The truck moving far away in the background makes
-# much smaller blobs, so this keeps it from being mistaken for the pedestrian.
-PEDESTRIAN_MIN_AREA = 5000
-
-def isCrosswalkClear(frame, prevFrame, state, t, stillSec=0.2, minArea=PEDESTRIAN_MIN_AREA):
-    # True once the pedestrian has been seen moving and has then stayed still for stillSec seconds.
+def isCrosswalkClear(frame, prevFrame, state, t, stillSec=0.4, minArea=8000, leftFrac=None, minMotionSec=0.1):
+    # True once the pedestrian has been seen moving and has then stayed still for stillSec seconds. Either side is fine.
+    # If leftFrac is set (e.g. 0.5), it must also have stopped left of that fraction of the image width.
     # (It pauses ~2 s at each end of the crosswalk.) Only works if the robot is stopped."""
 
     found, position, area = motion_in_view(frame, prevFrame, minArea)
     state.lastMotion = (found, position, area)       # kept for the debug print in the state machine
 
     if found:                               # pedestrian is moving right now: keep waiting
-        state.pedestrianSeenMoving = True
+        # motion only counts as the pedestrian once it has lasted minMotionSec; a gap longer than stillSec starts a new run
+        if state.pedestrianMotionStart is None or state.pedestrianLastMotionTime is None or t - state.pedestrianLastMotionTime > stillSec:
+            state.pedestrianMotionStart = t
+        if t - state.pedestrianMotionStart >= minMotionSec:
+            state.pedestrianSeenMoving = True
         state.pedestrianLastMotionTime = t
+        state.pedestrianLastX = position[0] / frame.shape[1]
         return False
 
     if not state.pedestrianSeenMoving:      # haven't seen it move yet: keep waiting
         return False
 
     if t - state.pedestrianLastMotionTime >= stillSec:    # it moved, and has now been still long enough: it has stopped
+        if leftFrac is not None and state.pedestrianLastX is not None and state.pedestrianLastX >= leftFrac:
+            return False                    # stopped on the right side: keep waiting until it has crossed to the left
         resetPedestrianWait(state)
         return True
 
@@ -279,3 +285,49 @@ def isLeftExitVisible(frame, gapFrac=0.02):
     # on the ring the outer border runs along the left, so the fraction is high.
     # at the exit the border breaks, so the fraction drops
     return leftBorderFraction(frame) < gapFrac
+
+# --- approaching the roundabout entrance ("T" shape): turn left until the white border line is horizontal in the image
+WHITE_THRESH = 200      # gray level above which a pixel counts as white line (same threshold as leftBorderFraction / CurbFollower)
+
+def whiteLineInfo(frame, minLen=200, maxAspectRatio=1/4, maxSlope=25, topFrac=0.35, debug=None):
+    """Finds the long thin, nearly flat white line(s) in the lower part of the image. Returns (angle, leftX):
+      angle = signed tilt in degrees (0 = horizontal, positive = slopes down to the right, same as crosswalkAngle)
+      leftX = x pixel of the left end of the leftmost such line (0 = left edge of the image)
+    or (None, None) if no such line is visible. Lines steeper than maxSlope (e.g. the road's side lines) are ignored.
+    topFrac = ignore the top part of the image (sky). If debug (a BGR image, drawn on in place) is given, the lines
+    counted as 'flat' are drawn on it in green, with their left end marked by a yellow dot."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    _, white = cv2.threshold(gray, WHITE_THRESH, 255, cv2.THRESH_BINARY)
+    white[:int(topFrac * white.shape[0]), :] = 0
+    contours, _ = cv2.findContours(white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    angles, weights, leftXs = [], [], []
+    for c in contours:
+        (cx, cy), (rw, rh), _ = cv2.minAreaRect(c)
+        longSide, shortSide = max(rw, rh), min(rw, rh)
+        if longSide < minLen or shortSide > longSide * maxAspectRatio:
+            continue                                     # not a long thin line
+        vx, vy, _, _ = cv2.fitLine(c, cv2.DIST_L2, 0, 0.01, 0.01).flatten()
+        if vx < 0:                                       # fitLine's direction can point either way: make it point right
+            vx, vy = -vx, -vy
+        angle = float(np.degrees(np.arctan2(vy, vx)))
+        if abs(angle) <= maxSlope:
+            x0, y0, wb, hb = cv2.boundingRect(c)
+            angles.append(angle)
+            weights.append(longSide)
+            leftXs.append(x0)
+            if debug is not None:
+                cv2.drawContours(debug, [c], -1, (0, 255, 0), 2)                    # the detected white line
+                cv2.putText(debug, f"{angle:+.1f} deg", (x0, max(15, y0 - 8)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1, cv2.LINE_AA)
+                leftPt = c[c[:, 0, 0].argmin(), 0]                                  # the contour point furthest left
+                cv2.circle(debug, (int(leftPt[0]), int(leftPt[1])), 6, (0, 255, 255), -1)
+
+    if not angles:
+        return None, None
+    return float(np.average(angles, weights=weights)), int(min(leftXs))
+
+
+def whiteLineAngle(frame, minLen=200, maxAspectRatio=1/4, maxSlope=25, topFrac=0.35, debug=None):
+    """Just the tilt from whiteLineInfo (None if no flat white line is visible)."""
+    return whiteLineInfo(frame, minLen, maxAspectRatio, maxSlope, topFrac, debug)[0]
