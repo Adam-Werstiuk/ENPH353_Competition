@@ -60,7 +60,7 @@ class DrivingStateMachine:
         # following until the lane follower has been turning left for minTurnTimeToRoundabout seconds, then stop driving
         # forward and turn left until the white border line of the entrance is horizontal (APPROACH_ROUNDABOUT), then
         # watch the truck, then drive into the roundabout by hand: drive straight for enterSec, then turn left for
-        # turnSec, then follow the curb (the timings are set in roundabout_state.py).
+        # turnSec, then follow the ring (the timings are set in roundabout_state.py).
         self.minTurnTimeToRoundabout = minTurnTimeToRoundabout   # lane follower must be turning left this long to count as "the turn"
         self.leftTurnAngular = leftTurnAngular    # lane follower angular.z (rad/s) above this = turning left
         self.approachTurnSpeed = approachTurnSpeed   # rad/s, how fast to turn left while lining up with the white line

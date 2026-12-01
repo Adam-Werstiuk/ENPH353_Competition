@@ -291,7 +291,7 @@ def isLeftExitVisible(frame, gapFrac=0.02):
     return leftBorderFraction(frame) < gapFrac
 
 # --- approaching the roundabout entrance ("T" shape): turn left until the white border line is horizontal in the image
-WHITE_THRESH = 200      # gray level above which a pixel counts as white line (same threshold as leftBorderFraction / CurbFollower)
+WHITE_THRESH = 200      # gray level above which a pixel counts as white line (same threshold as leftBorderFraction)
 
 def whiteLineInfo(frame, minLen=200, maxAspectRatio=1/4, maxSlope=25, topFrac=0.35, debug=None):
     """Finds the long thin, nearly flat white line(s) in the lower part of the image. Returns (angle, leftX):

@@ -1,5 +1,4 @@
 from enum import Enum, auto
-from .curb_follow import CurbFollower
 from .lane_follower import LaneFollower
 from .board_detector import find_board_candidates
 
@@ -7,14 +6,14 @@ from .board_detector import find_board_candidates
 class Roundabout_State(Enum):
 
     ENTER = auto()
-    CURB_FOLLOW = auto() 
+    LANE_FOLLOW = auto() 
     SIGN_APPROACH = auto()   # saw a sign on the ring: steer straight (at lane-following speed) until it is big enough, then turn left
     EXIT = auto()
     DONE = auto()
 
 class RoundaboutStateMachine: 
 
-    def __init__(self, enterSec=0.5, turnSec = 0.85, exitSec=0.8, minRingSec=5, nHits=3, signSeenArea=500, thresholdAreaForTurn=5000, signApproachTimeoutSec=8.0, debugExit=True):  
+    def __init__(self, enterSec=0.5, turnSec = 0.85, exitSec=0.4, minRingSec=5, nHits=3, signSeenArea=500, thresholdAreaForTurn=6000, signApproachTimeoutSec=8.0, debugExit=True):  
 
         self.state = Roundabout_State.ENTER
         self.follower = LaneFollower()
@@ -52,10 +51,10 @@ class RoundaboutStateMachine:
             if t - self.timeInState < self.enterSec:
                 return 0.5, 0.0 # drive straight forward. 
             if t - self.timeInState > (self.enterSec + self.turnSec):
-                self._go(Roundabout_State.CURB_FOLLOW, t) #curb follow 
+                self._go(Roundabout_State.LANE_FOLLOW, t)
             return 0.1, 1.0 #otherwise, the robot is turning
 
-        if self.state == Roundabout_State.CURB_FOLLOW:
+        if self.state == Roundabout_State.LANE_FOLLOW:
             # drive round the ring; once a sign has been in view for nHits frames in a row (and we have been on the ring
             # for minRingSec), head for it
             area = self._signArea(frame)
