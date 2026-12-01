@@ -52,7 +52,7 @@ class LaneFollower:
         # Speed limits (m/s) and turn limit (rad/s), guesses
         self.max_speed = 0.7
         self.min_speed = 0.15
-        self.max_turn = 4.0
+        self.max_turn = 3.8 # used to be 4.0 
 
         self.last_angular = 0.0
 

@@ -28,8 +28,8 @@ class DrivingStateMachine:
 
     def __init__(self, follower=None, crosswalk_detector=None, nHits=5, crosswalkTimeoutSec=15.0, crosswalkSettleSec=0.1, debugCrosswalk=True,
                  alignTolDeg=2.0, alignHits=2.0, alignKp=2.0, alignMinTurn=0.15, alignMaxTurn=0.6, alignTimeoutSec=3.0,
-                 minTurnTimeToRoundabout=0.75, leftTurnAngular=0.3, approachTurnSpeed=0.15, approachMinDeg=-1.0, approachMaxDeg=10.0,
-                 approachTimeoutSec=10.0, approachSpeed=0.3, enterSec=3.0, turnSec=0.3, exitSec=0.3, minRingSec=5, truckSettleSec=0.5, truckTimeoutSec=40.0):
+                 minTurnTimeToRoundabout=0.75, leftTurnAngular=0.3, approachTurnSpeed=0.15, approachSpeed=0.3, approachMinDeg=-1.0, approachMaxDeg=10.0,
+                 approachTimeoutSec=10.0, truckSettleSec=0.5, truckTimeoutSec=40.0):
         # detectors 
         self.follower = follower or LaneFollower()
         self.lastDebug = None       # debug image from the lane follower on the last frame (None when it was not the one driving)
@@ -60,7 +60,7 @@ class DrivingStateMachine:
         # following until the lane follower has been turning left for minTurnTimeToRoundabout seconds, then stop driving
         # forward and turn left until the white border line of the entrance is horizontal (APPROACH_ROUNDABOUT), then
         # watch the truck, then drive into the roundabout by hand: drive straight for enterSec, then turn left for
-        # turnSec, then follow the curb (these are passed on to RoundaboutStateMachine; see roundabout_state.py).
+        # turnSec, then follow the curb (the timings are set in roundabout_state.py).
         self.minTurnTimeToRoundabout = minTurnTimeToRoundabout   # lane follower must be turning left this long to count as "the turn"
         self.leftTurnAngular = leftTurnAngular    # lane follower angular.z (rad/s) above this = turning left
         self.approachTurnSpeed = approachTurnSpeed   # rad/s, how fast to turn left while lining up with the white line
@@ -69,7 +69,7 @@ class DrivingStateMachine:
         self.approachTimeoutSec = approachTimeoutSec  # give up lining up (and go on to the truck check) after this long
         self.approachSpeed = approachSpeed        # m/s forward while turning left to line up with the white line
         self.leftTurnStart = None                 # when the current run of left turning began (None = not turning left)
-        self.roundaboutOptions = dict(enterSec=enterSec, turnSec=turnSec, exitSec=exitSec, minRingSec=minRingSec)
+        self.roundaboutOptions = {}               # RoundaboutStateMachine uses its own defaults (enterSec, turnSec, ... in roundabout_state.py); put overrides here
         self.roundaboutApproachStart = None       # time the third board was read / the big turn finished (None = not yet)
         self.roundaboutDone = False               # there is only one roundabout: once through it, never look for it again
         self.roundabout = None                    # the RoundaboutStateMachine, created fresh each time we enter ROUNDABOUT

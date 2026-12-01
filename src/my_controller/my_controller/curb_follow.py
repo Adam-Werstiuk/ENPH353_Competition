@@ -4,7 +4,7 @@ from .lane_follower import PID
 
 
 class CurbFollower:
-    def __init__(self, max_speed=0.4, min_speed=0.15, kp=1.5, ki=0.0, kd=0.2,
+    def __init__(self, max_speed=0.6, min_speed=0.15, kp=1.5, ki=0.0, kd=0.2,
                  thresh_val=200, bandTop=0.85, bandBottom=0.95,
                  laneHalfWidthFrac=0.25, minPixels=30):
         self.max_speed = max_speed

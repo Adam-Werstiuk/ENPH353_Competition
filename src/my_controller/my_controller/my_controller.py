@@ -146,7 +146,9 @@ class MyController(Node):
 
         override = self.tracker.step(frame, t, self.last_angular)
 
-        armed = len(self.submitted) >= 2
+        # third tracker starts watching for the big right turn once the second-board scan (started by right turn #2) is over,
+        # not after N submissions: a missed board shifts the submission count and the big turn went by before it reached 2
+        armed = self.tracker.finished
         override3 = self.tracker3.step(frame, t, self.last_angular, armed)
 
         if self.tracker3.finished and not self.tracker3_handled:
