@@ -3,18 +3,19 @@ from collections import deque
 
 from .board_detector import extract_banner
 from .board_voter import BoardVoter
+from .board_detector import extract_banner, describe_board
 
 # ---------------- Settings (tune these) ----------------
 # Trigger: a big right turn, then a board in view
-RIGHT_TURN_DEG = 100.0        # heading change that counts as the turn
+RIGHT_TURN_DEG = 130.0        # heading change that counts as the turn
 TURN_WINDOW = 8.0             # seconds of history used to spot the turn
-TRIGGER_MIN_AREA = 6000       # board must be at least this big (px) to trigger
+TRIGGER_MIN_AREA = 4000       # board must be at least this big (px) to trigger
 BOARD_LOOK_TIME = 6.0         # seconds after the turn to wait for a board to appear
 
 # Sequence: settle, drive forward, turn left, hold and read, turn back
 SETTLE_TIME = 0.5
 FORWARD_SPEED = 0.2           # m/s
-FORWARD_TIME = 0.2            # seconds
+FORWARD_TIME = 1.0            # seconds
 LEFT_TURN_DEG = 20.0          # how far to turn left
 TURN_SPEED = 0.4              # rad/s
 SCAN_MIN_AREA = 3500
@@ -90,7 +91,7 @@ class ThirdBoardTracker:
             return
 
         # Step 3: a board in view means we start the sequence
-        banner, board = extract_banner(frame, TRIGGER_MIN_AREA)
+        banner, board = extract_banner(frame, TRIGGER_MIN_AREA, min_aspect=0.3)
         if banner is not None:
             self.log('Board seen after the turn, starting third board sequence')
             self.state = 'SETTLE'
@@ -126,22 +127,31 @@ class ThirdBoardTracker:
         return (0.0, TURN_SPEED)             # positive = turn left
 
     def do_hold(self, frame, t):
-        banner, board = extract_banner(frame, SCAN_MIN_AREA)
-        if banner is None:
-            area = None if board is None else int(board['area'])
-            self.log(f'hold: no banner (board area {area})')
-        else:
-            value = self.reader.read(banner)
-            self.log(f'hold: read {value}')
-            if value is None:
-                cv2.imwrite('failed_banner.png', banner)    # add "import cv2" at the top
-            self.voter.add(value, t)
+        banner, board = extract_banner(frame, SCAN_MIN_AREA, min_aspect=0.8)
+        reading = None
+        if banner is not None:
+            reading = self.reader.read(banner)
+            self.voter.add(reading, t)
+        describe_board('3rd board', banner, board, SCAN_MIN_AREA, reading, t)
 
         if t - self.t_mark >= HOLD_TIME:
             self.result = self.voter.best()
             self.log(f'Third board result: {self.result}')
             self.state = 'RETURN'
             self.t_mark = t
+
+        import cv2
+        from .board_detector import find_blue_frame_mask
+        mask = find_blue_frame_mask(frame)
+        cs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in cs:
+            a = cv2.contourArea(c)
+            if a > 100:
+                x, y, w, h = cv2.boundingRect(c)
+                ap = cv2.approxPolyDP(c, 0.02 * cv2.arcLength(c, True), True)
+                print(f'blob area={a:.0f} aspect={w/h:.2f} rect={a/(w*h):.2f} corners={len(ap)} convex={cv2.isContourConvex(ap)} at x={x} y={y} w={w} h={h}')
+        cv2.imwrite('/tmp/frame.png', frame)
+        cv2.imwrite('/tmp/mask.png', mask)
         return (0.0, 0.0)
 
     def do_return(self, t):

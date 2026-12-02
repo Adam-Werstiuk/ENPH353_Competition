@@ -16,8 +16,8 @@ MAX_SCAN_DEG = 90.0           # give up after rotating this far
 SCAN_MIN_AREA = 5000          # smaller than normal, the board may look small from the corner
 HOLD_TIME = 2.0               # seconds held still, reading the board
 
-BACKUP_SPEED = -0.6            # m/s, driving in reverse
-BACKUP_TIME = 1.0             # seconds
+BACKUP_SPEED = 0.6            # m/s, driving in reverse
+BACKUP_TIME = 0.2             # seconds
 
 class SecondBoardTracker:
     """Watches for the Nth right turn, then stops, rotates right until it sees a board,

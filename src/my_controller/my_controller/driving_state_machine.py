@@ -11,7 +11,7 @@ from .lane_follower import LaneFollower
 from .detectors import isCrosswalkAhead, crosswalkAngle, resetPedestrianWait, isCrosswalkClear, isRoundaboutOpen, whiteLineAngle
 from .roundabout_state import RoundaboutStateMachine, Roundabout_State
 from .teleportState import Teleport_State, TeleportAndFifthBoardStateMachine
-from .board_detector import extract_banner
+from .board_detector import extract_banner, describe_board
 from .board_voter import BoardVoter
 
 class State(Enum):
@@ -92,7 +92,9 @@ class DrivingStateMachine:
         self.fourthVoter = BoardVoter(min_readings=1)
         self.fourthBoardDone = False
         self.fourthResult = None
-
+        self.fourthPhase = None         # 'DRIVE', 'TURN', 'HOLD' or 'BACK' while looking for the fourth board
+        self.fourthPhaseT = 0.0         # when the current phase started
+        self.fourthTurned = 0.0         # how long we turned right, so we turn back the same amount
         #Teleportation state (the machine itself is created when we leave the fourth-board look)
         self.fifthBoardDone = False 
         self.fifthResult = None
@@ -183,7 +185,7 @@ class DrivingStateMachine:
                     self.leftTurnStart = None
 
             # after the roundabout: go and look at the fourth board (once)
-            if self.roundaboutDone and not self.fourthBoardDone and angular < 0.05 and angular > -0.05 and t - self.timeOfRoundaboutExit >= 4:
+            if self.roundaboutDone and not self.fourthBoardDone and t - self.timeOfRoundaboutExit >= 3.5:
                 self._go(State.LOOK_AT_FOURTH_BOARD, t)
                 return 0.0, 0.0
 
@@ -296,22 +298,62 @@ class DrivingStateMachine:
             return linear, angular
 
         if self.state == State.LOOK_AT_FOURTH_BOARD:
-            TURN_T = 2.0      # seconds turning right (about 45 degrees at 0.4 rad/s), tune this
-            HOLD_T = 2.0      # seconds holding still, reading
-            e = t - self.t_mark
-            if e < TURN_T:                                   # turn right
-                return -0.2, -0.4
-            if e < TURN_T + HOLD_T:                          # hold still and read
-                banner, _ = extract_banner(frame, 5000)
-                if banner is not None:
-                    self.fourthVoter.add(self.reader.read(banner), t)
-                return 0.0, 0.0
-            if e < 2 * TURN_T + HOLD_T:                      # turn back
-                return 0.0, 0.4
-            self.fourthResult = self.fourthVoter.best()
-            self.fourthBoardDone = True
-            self.teleport = TeleportAndFifthBoardStateMachine(reader=self.reader)    # fresh timers
-            self._go(State.TELEPORT, t)                             # then teleport on to the fifth board
-            return 0.0, 0.0
+            DRIVE_T = 1.5       # seconds of PID lane following before each look (re-straightens the robot)
+            TURN_SPEED = 0.4    # rad/s
+            MAX_TURN_T = 2.0    # give up turning right after this long if no board shows up
+            HOLD_T = 1.0        # seconds holding still, trying to read
+            TOTAL_T = 30.0      # give up on the board after this long
+            MIN_AREA = 2000     # board must be at least this big to stop turning and to read
 
+            if self.fourthPhase is None:                            # first frame in this state
+                self.fourthPhase = 'DRIVE'
+                self.fourthPhaseT = t
+            e = t - self.fourthPhaseT
+            finished = False
+
+            if self.fourthPhase == 'DRIVE':                         # 1. normal PID lane following
+                if e >= DRIVE_T:
+                    self.fourthPhase, self.fourthPhaseT = 'TURN', t
+                    return 0.0, 0.0
+                linear, angular, self.lastDebug = self.follower.step(frame, t)
+                return linear, angular
+
+            if self.fourthPhase == 'TURN':                          # 2. turn right until a big enough board shows up
+                banner, board = extract_banner(frame, MIN_AREA)
+                describe_board('4th board', banner, board, MIN_AREA, None, t)
+                if banner is not None or e >= MAX_TURN_T:
+                    self.fourthTurned = e
+                    self.fourthPhase, self.fourthPhaseT = 'HOLD', t
+                    return 0.0, 0.0
+                return 0.0, -TURN_SPEED
+
+            if self.fourthPhase == 'HOLD':                          # 3. hold still and read
+                banner, board = extract_banner(frame, MIN_AREA, min_aspect = 1.0)
+                reading = None
+                if banner is not None:
+                    reading = self.reader.read(banner)
+                    self.fourthVoter.add(reading, t)
+                describe_board('4th board', banner, board, MIN_AREA, reading, t)
+                if self.fourthVoter.readings:                       # good reading: stop, no need to turn back
+                    finished = True
+                elif e >= HOLD_T:
+                    self.fourthPhase, self.fourthPhaseT = 'BACK', t
+                    return 0.0, 0.0
+
+            if self.fourthPhase == 'BACK':                          # 4. no reading: turn back and try again
+                if e < self.fourthTurned:
+                    return 0.0, TURN_SPEED
+                if t - self.t_mark >= TOTAL_T:                      # out of time
+                    finished = True
+                else:
+                    self.fourthPhase, self.fourthPhaseT = 'DRIVE', t
+                    return 0.0, 0.0
+
+            if finished:
+                self.fourthResult = self.fourthVoter.best()
+                self.fourthBoardDone = True
+                self.teleport = TeleportAndFifthBoardStateMachine(reader=self.reader)    # fresh timers
+                self._go(State.TELEPORT, t)                         # then teleport on to the fifth board
+                return 0.0, 0.0
+            return 0.0, 0.0 
         return 0.0, 0.0   # DONE

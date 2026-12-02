@@ -36,7 +36,7 @@ FOURTH_BOARD_CLUE_ID = 4
 
 # Clue number the fifth board (the MOTIVE board read after the teleport) is submitted under, whatever was submitted before.
 # The scorer numbers clues by their row in clues.csv: 1 SIZE, 2 CRIME, 3 PLACE, 4 WEAPON, 5 VICTIM, 6 TIME, 7 MOTIVE, 8 BANDIT.
-FIFTH_BOARD_CLUE_ID = 6
+FIFTH_BOARD_CLUE_ID = 7
 
 
 SHOW_DEBUG = True          # show the debug video window
@@ -287,6 +287,8 @@ class MyController(Node):
         # normally the next clue number in submission order; clue_id overrides it (used for the fifth board)
         if clue_id is None:
             clue_id = len(self.submitted) + 1
+            if not self.sm.roundaboutDone:
+                clue_id = min(clue_id, 3)       # before the roundabout, nothing can be past board 3, so a new reading replaces clue 3
         if clue_id > NUM_CLUES:
             return
         if value in self.submitted.values():

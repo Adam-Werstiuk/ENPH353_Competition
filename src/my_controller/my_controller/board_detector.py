@@ -218,3 +218,18 @@ def extract_banner(img, min_area=10000, lower_blue=DEFAULT_LOWER_BLUE, upper_blu
 
     banner = cv2.resize(panel, BANNER_SIZE, interpolation=cv2.INTER_CUBIC)
     return banner, board
+
+_last_print = {}
+
+def describe_board(tag, banner, board, min_area, reading, t, every=0.5):
+    """Print what the board detector sees (at most once per `every` seconds per tag)."""
+    if t - _last_print.get(tag, -1e9) < every:
+        return
+    _last_print[tag] = t
+    if board is None:
+        print(f'[{tag}] no blue board found in the frame')
+    elif banner is None:
+        print(f'[{tag}] board found, area={board["area"]:.0f} (needs {min_area}), '
+              f'but it is too small or the interior crop failed')
+    else:
+        print(f'[{tag}] board found, area={board["area"]:.0f} (needs {min_area}), reading={reading!r}')
