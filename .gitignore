@@ -1,0 +1,17 @@
+# colcon build output (generated)
+build/
+install/
+log/
+
+# python bytecode
+__pycache__/
+*.pyc
+
+# score/clue logs written by the simulator
+AandA_*.txt
+NO_NAME_*.txt
+
+# recordings and test output
+*.mp4
+src/my_controller/my_controller/crosswalk_results.csv
+src/my_controller/test/test1.png

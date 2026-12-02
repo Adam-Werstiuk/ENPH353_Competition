@@ -34,7 +34,7 @@ class DrivingStateMachine:
     def __init__(self, follower=None, crosswalk_detector=None, nHits=5, crosswalkTimeoutSec=15.0, crosswalkSettleSec=0.1, debugCrosswalk=True,
                  alignTolDeg=2.0, alignHits=2.0, alignKp=2.0, alignMinTurn=0.15, alignMaxTurn=0.6, alignTimeoutSec=3.0,
                  minTurnTimeToRoundabout=0.75, leftTurnAngular=0.3, approachTurnSpeed=0.15, approachSpeed=0.3, approachMinDeg=-1.0, approachMaxDeg=10.0,
-                 approachTimeoutSec=10.0, truckSettleSec=0.5, truckTimeoutSec=40.0, reader = None):
+                 approachTimeoutSec=10.0, truckSettleSec=0.5, truckTimeoutSec=40.0, reader = None, startInTeleport=False):
         # detectors 
         self.follower = follower or LaneFollower()
         self.lastDebug = None       # debug image from the lane follower on the last frame (None when it was not the one driving)
@@ -93,6 +93,12 @@ class DrivingStateMachine:
         self.fourthBoardDone = False
         self.fourthResult = None
 
+        #Teleportation state (the machine itself is created when we leave the fourth-board look)
+        self.fifthBoardDone = False 
+        self.fifthResult = None
+
+        self.startInTeleport = startInTeleport    # TESTING: skip everything and go straight to the teleport state at the start
+
         #General state stuff 
         self.state = State.WAIT
         self.t_mark = 0.0   # time the current state was entered
@@ -140,6 +146,10 @@ class DrivingStateMachine:
         self.prevFrame = frame
 
         if self.state == State.WAIT:
+            if self.startInTeleport:         # TESTING: jump straight to the teleport state
+                self.teleport = TeleportAndFifthBoardStateMachine(reader=self.reader)
+                self._go(State.TELEPORT, t)
+                return 0.0, 0.0
             self._go(State.LANE_FOLLOW, t)   # TODO: only leave WAIT after the start/score message
             return 0.0, 0.0
 
@@ -225,7 +235,7 @@ class DrivingStateMachine:
             return 0.0, 0.0
 
         if self.state == State.CROSSWALK_CROSS: # tested 
-            if t - self.t_mark > 1.3:
+            if t - self.t_mark > 1.8:
                 self.crosswalkDone = True
                 self._go(State.LANE_FOLLOW, t)
             return 1.0, 0.0
@@ -276,6 +286,13 @@ class DrivingStateMachine:
             if before == Teleport_State.TELEPORT and self.teleport.state != Teleport_State.TELEPORT:
                 self.follower.pid.reset()          # old steering memory is wrong at the new spot
                 self.crosswalk_hits = 0
+
+            if self.teleport.state == Teleport_State.DONE and not self.fifthBoardDone:
+                self.fifthBoardDone = True
+                self.fifthResult = self.teleport.result     # picked up and submitted by my_controller
+                print(f"[teleport] fifth board read: {self.fifthResult}, stopping")
+                self._go(State.DONE, t)                     # nothing is written after the fifth board yet: stay still
+                return 0.0, 0.0
             return linear, angular
 
         if self.state == State.LOOK_AT_FOURTH_BOARD:
@@ -293,7 +310,7 @@ class DrivingStateMachine:
                 return 0.0, 0.4
             self.fourthResult = self.fourthVoter.best()
             self.fourthBoardDone = True
-            self.teleport = TeleportAndFifthBoardStateMachine()    # fresh timers
+            self.teleport = TeleportAndFifthBoardStateMachine(reader=self.reader)    # fresh timers
             self._go(State.TELEPORT, t)                             # then teleport on to the fifth board
             return 0.0, 0.0
 
