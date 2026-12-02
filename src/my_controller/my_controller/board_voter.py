@@ -2,7 +2,7 @@ from collections import Counter
 
 
 class BoardVoter:
-    def __init__(self, timeout=3.0, min_readings=2):
+    def __init__(self, timeout=3.5, min_readings=2):
         self.timeout = timeout              # seconds without a board before we finalize
         self.min_readings = min_readings    # ignore boards read fewer times than this
         self.readings = []
