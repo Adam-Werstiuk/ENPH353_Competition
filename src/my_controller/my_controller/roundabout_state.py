@@ -12,7 +12,7 @@ class Roundabout_State(Enum):
 
 class RoundaboutStateMachine: 
 
-    def __init__(self, enterSec=0.7, turnSec = 0.75, exitSec=0.4, minRingSec=5, nHits=3, thresholdAreaForTurn=4000, ringTimeoutSec=16, debugExit=True):  
+    def __init__(self, enterSec=0.7, turnSec = 0.75, exitSec=1.0, minRingSec=5, nHits=3, thresholdAreaForTurn=2500, ringTimeoutSec=17, debugExit=True):  
 
         self.state = Roundabout_State.ENTER
         self.follower = LaneFollower()

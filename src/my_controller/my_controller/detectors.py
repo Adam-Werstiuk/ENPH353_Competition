@@ -173,7 +173,7 @@ def resetPedestrianWait(state):
     state.pedestrianMotionStart = None    # when the current unbroken run of motion began
     state.pedestrianLastX = None          # where the pedestrian was last seen moving (0 = left edge of image, 1 = right edge)
 
-def isCrosswalkClear(frame, prevFrame, state, t, stillSec=0.4, minArea=6000, leftFrac=None, minMotionSec=0.0, maxArea=25000):
+def isCrosswalkClear(frame, prevFrame, state, t, stillSec=0.4, minArea=3000, leftFrac=None, minMotionSec=0.0, maxArea=25000):
     # True once the pedestrian has been seen moving and has then stayed still for stillSec seconds. Either side is fine.
     # If leftFrac is set (e.g. 0.5), it must also have stopped left of that fraction of the image width.
     # (It pauses ~2 s at each end of the crosswalk.) Only works if the robot is stopped.
