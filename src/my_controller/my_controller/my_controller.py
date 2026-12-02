@@ -35,8 +35,6 @@ BOARD_TIMEOUT = 3.0        # seconds without a board before its vote is submitte
 # The scorer numbers clues by their row in clues.csv: 1 SIZE, 2 CRIME, 3 PLACE, 4 WEAPON, 5 VICTIM, 6 TIME, 7 MOTIVE, 8 BANDIT.
 FIFTH_BOARD_CLUE_ID = 7
 
-TEST_START_IN_TELEPORT = True   # TESTING: True = skip the whole course and go straight to the teleport state at the start
-
 
 SHOW_DEBUG = True          # show the debug video window
 
@@ -57,8 +55,7 @@ class MyController(Node):
         # pid.reset() calls after the board trackers hand control back also reset it.
         self.reader = CharReader()
         self.sm = DrivingStateMachine(crosswalk_detector=isCrosswalkAhead, nHits=4,
-                                      follower=self.follower, reader=self.reader,
-                                      startInTeleport=TEST_START_IN_TELEPORT)
+                                      follower=self.follower, reader=self.reader)
         
         self.voter = BoardVoter(timeout=BOARD_TIMEOUT)
 
