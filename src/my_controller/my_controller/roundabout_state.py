@@ -13,7 +13,7 @@ class Roundabout_State(Enum):
 
 class RoundaboutStateMachine: 
 
-    def __init__(self, enterSec=0.5, turnSec = 0.85, exitSec=0.4, minRingSec=5, nHits=3, signSeenArea=500, thresholdAreaForTurn=6000, signApproachTimeoutSec=8.0, debugExit=True):  
+    def __init__(self, enterSec=0.5, turnSec = 0.75, exitSec=0.4, minRingSec=5, nHits=3, signSeenArea=2500, thresholdAreaForTurn=4800, signApproachTimeoutSec=8.0, debugExit=True):  
 
         self.state = Roundabout_State.ENTER
         self.follower = LaneFollower()
@@ -49,7 +49,7 @@ class RoundaboutStateMachine:
         if self.state == Roundabout_State.ENTER:
             # drive forward and turn left to get onto the ring
             if t - self.timeInState < self.enterSec:
-                return 0.5, 0.0 # drive straight forward. 
+                return 0.5, 0.0 # drive straight forward. 0.4 is too low, it just BARELY makes the turn
             if t - self.timeInState > (self.enterSec + self.turnSec):
                 self._go(Roundabout_State.LANE_FOLLOW, t)
             return 0.1, 1.0 #otherwise, the robot is turning
