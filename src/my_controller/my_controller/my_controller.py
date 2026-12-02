@@ -31,6 +31,9 @@ NUM_CLUES = 8
 MIN_BOARD_AREA = 10000     # smallest board (pixels) worth reading
 BOARD_TIMEOUT = 3.0        # seconds without a board before its vote is submitted
 
+# Clue number the fourth board (the one read after the roundabout) is submitted under: 4 = WEAPON.
+FOURTH_BOARD_CLUE_ID = 4
+
 # Clue number the fifth board (the MOTIVE board read after the teleport) is submitted under, whatever was submitted before.
 # The scorer numbers clues by their row in clues.csv: 1 SIZE, 2 CRIME, 3 PLACE, 4 WEAPON, 5 VICTIM, 6 TIME, 7 MOTIVE, 8 BANDIT.
 FIFTH_BOARD_CLUE_ID = 7
@@ -152,7 +155,7 @@ class MyController(Node):
         override = self.tracker.step(frame, t, self.last_angular)
 
         if self.sm.fourthResult:
-            self.submit_value(self.sm.fourthResult)
+            self.submit_value(self.sm.fourthResult, clue_id=FOURTH_BOARD_CLUE_ID)
             self.sm.fourthResult = None
 
         if self.sm.fifthResult:
