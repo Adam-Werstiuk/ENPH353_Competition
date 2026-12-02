@@ -1,15 +1,21 @@
 import cv2
 import numpy as np
 
-def find_blue_frame_mask(img):
-    """Return a binary mask (255 = blue frame pixels) from a BGR image."""
+# Default detector settings (the original ones). Every function below takes these as optional arguments, so a board with a
+# lighter/different blue or an odd viewing angle can use its own values without touching the others.
+DEFAULT_LOWER_BLUE = (100, 120, 40)    # HSV lower bound (OpenCV hue 0-179: blue is about 120; saturation, value)
+DEFAULT_UPPER_BLUE = (135, 255, 255)   # HSV upper bound
+DEFAULT_MIN_ASPECT = 1.3               # smallest width/height ratio of the board's bounding box
+DEFAULT_MAX_ASPECT = 2.2               # largest width/height ratio
+
+
+def find_blue_frame_mask(img, lower_blue=DEFAULT_LOWER_BLUE, upper_blue=DEFAULT_UPPER_BLUE):
+    """Return a binary mask (255 = blue frame pixels) from a BGR image. lower_blue/upper_blue are the HSV bounds."""
     # Convert to HSV, where colour is easier to filter
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
     # Keep only strongly saturated blue pixels (OpenCV hue: 0-179, blue is about 120)
-    lower_blue = np.array([100, 120, 40])
-    upper_blue = np.array([135, 255, 255])
-    mask = cv2.inRange(hsv, lower_blue, upper_blue)
+    mask = cv2.inRange(hsv, np.array(lower_blue), np.array(upper_blue))
 
     closeKernel = np.ones((5, 5), np.uint8)  # bigger kernel --> more strong effect
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, closeKernel) # fills/closes missing target pixels (e.g. a single black in a bunch of blue)
@@ -20,9 +26,10 @@ def find_blue_frame_mask(img):
 
     return mask
 
-def find_board_candidates(img):
+def find_board_candidates(img, lower_blue=DEFAULT_LOWER_BLUE, upper_blue=DEFAULT_UPPER_BLUE,
+                          min_aspect=DEFAULT_MIN_ASPECT, max_aspect=DEFAULT_MAX_ASPECT):
 
-    mask = find_blue_frame_mask(img)
+    mask = find_blue_frame_mask(img, lower_blue, upper_blue)
 
     contours, hierarchy = cv2.findContours(
         mask,
@@ -44,7 +51,7 @@ def find_board_candidates(img):
         # B: Aspect ratio
         aspect_ratio = w / h
 
-        if not (1.3 <= aspect_ratio <= 2.2):
+        if not (min_aspect <= aspect_ratio <= max_aspect):
             continue
 
         # C: Rectangularity
@@ -192,9 +199,11 @@ def crop_board_interior_gray(warped, inset=5):
 
 BANNER_SIZE = (600, 400)
 
-def extract_banner(img, min_area=10000):
-    """Frame in, (banner, board) out. banner is None when there is no readable board."""
-    mask, boards = find_board_candidates(img)
+def extract_banner(img, min_area=10000, lower_blue=DEFAULT_LOWER_BLUE, upper_blue=DEFAULT_UPPER_BLUE,
+                   min_aspect=DEFAULT_MIN_ASPECT, max_aspect=DEFAULT_MAX_ASPECT):
+    """Frame in, (banner, board) out. banner is None when there is no readable board.
+    lower_blue/upper_blue = HSV bounds of the blue frame; min_aspect/max_aspect = allowed width/height of the board."""
+    mask, boards = find_board_candidates(img, lower_blue, upper_blue, min_aspect, max_aspect)
     if len(boards) == 0:
         return None, None
 
