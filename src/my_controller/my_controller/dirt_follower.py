@@ -46,7 +46,7 @@ class DirtFollower:
         self.memory_time = 6.0      # s, how long line points are remembered
 
         # ---- Speed ----
-        self.speed = 0.25           # commanded linear.x (m/s)
+        self.speed = 0.30           # commanded linear.x (m/s)
         self.speed_scale = 0.4      # real speed / commanded speed (from the URDF, check it)
         self.max_turn = 2.0         # rad/s
 
@@ -68,6 +68,9 @@ class DirtFollower:
         # they are kept, so a line is not forgotten as it slides out of sight.
         self.refresh = self.valid.copy()
         self.refresh[-20:] = False
+
+        self.net_turn = 0.0
+        self.first_right_done = False
 
         self.reset()
 
@@ -105,6 +108,9 @@ class DirtFollower:
         if dt < 0 or dt > 1.0:
             self.memory = self.memory[:0]
             dt = 0.0
+            self.net_turn += self.last_cmd[1] * dt      # negative = turned right
+        if self.net_turn <= np.radians(-60):
+            self.first_right_done = True
         if dt > 0 and len(self.memory):
             v = self.last_cmd[0] * self.speed_scale
             turn = -self.last_cmd[1] * dt           # heading change, positive = right

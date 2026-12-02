@@ -11,6 +11,8 @@ from .lane_follower import LaneFollower
 from .detectors import isCrosswalkAhead, crosswalkAngle, resetPedestrianWait, isCrosswalkClear, isRoundaboutOpen, whiteLineAngle
 from .roundabout_state import RoundaboutStateMachine, Roundabout_State
 from .teleportState import Teleport_State, TeleportAndFifthBoardStateMachine
+from .board_detector import extract_banner
+from .board_voter import BoardVoter
 
 class State(Enum):
 
@@ -23,6 +25,7 @@ class State(Enum):
     TRUCK_DETECTION = auto() # robot stops at the roundabout entrance and waits for the truck 
     ROUNDABOUT = auto() # robot drives through the roundabout 
     TELEPORT = auto()         # teleport to the dirt-road landing and line up with the fifth board (see teleportState.py)
+    LOOK_AT_FOURTH_BOARD = auto()
     DONE = auto()
 
 
@@ -31,7 +34,7 @@ class DrivingStateMachine:
     def __init__(self, follower=None, crosswalk_detector=None, nHits=5, crosswalkTimeoutSec=15.0, crosswalkSettleSec=0.1, debugCrosswalk=True,
                  alignTolDeg=2.0, alignHits=2.0, alignKp=2.0, alignMinTurn=0.15, alignMaxTurn=0.6, alignTimeoutSec=3.0,
                  minTurnTimeToRoundabout=0.75, leftTurnAngular=0.3, approachTurnSpeed=0.15, approachSpeed=0.3, approachMinDeg=-1.0, approachMaxDeg=10.0,
-                 approachTimeoutSec=10.0, truckSettleSec=0.5, truckTimeoutSec=40.0):
+                 approachTimeoutSec=10.0, truckSettleSec=0.5, truckTimeoutSec=40.0, reader = None):
         # detectors 
         self.follower = follower or LaneFollower()
         self.lastDebug = None       # debug image from the lane follower on the last frame (None when it was not the one driving)
@@ -57,6 +60,7 @@ class DrivingStateMachine:
         self.lastMotion = (False, None, None)
         self.crosswalkDone = False                       # there is only one crosswalk: once crossed, stop looking for it
         self.prevFrame = None       # the previous camera frame, for motion detection
+        self.timeOfRoundaboutExit = 0
 
         # roundabout stuff. Once the third board has been read (or the big turn happened with no board), keep lane
         # following until the lane follower has been turning left for minTurnTimeToRoundabout seconds, then stop driving
@@ -82,6 +86,12 @@ class DrivingStateMachine:
         self.truckGoneCount = 0   # consecutive frames with no truck motion since it was last near (used by isRoundaboutOpen)
         self.truckSettleSec = truckSettleSec      # after stopping, ignore motion for this long (the braking itself looks like motion)
         self.truckTimeoutSec = truckTimeoutSec    # give up waiting for a gap and go anyway after this long
+
+        # Board reading stuff
+        self.reader = reader
+        self.fourthVoter = BoardVoter(min_readings=1)
+        self.fourthBoardDone = False
+        self.fourthResult = None
 
         #General state stuff 
         self.state = State.WAIT
@@ -161,7 +171,14 @@ class DrivingStateMachine:
                         return self.approachSpeed, self.approachTurnSpeed
                 else:
                     self.leftTurnStart = None
+
+            # after the roundabout: go and look at the fourth board (once)
+            if self.roundaboutDone and not self.fourthBoardDone and t - self.timeOfRoundaboutExit >= 2.0:
+                self._go(State.LOOK_AT_FOURTH_BOARD, t)
+                return 0.0, 0.0
+
             return linear, angular
+            
 
         if self.state == State.CROSSWALK_ALIGN:
             # turn in place until the stripes are horizontal in the image
@@ -247,9 +264,9 @@ class DrivingStateMachine:
             linear, angular = self.roundabout.step(frame, t)
             if self.roundabout.state == Roundabout_State.DONE:
                 self.roundaboutDone = True
+                self.timeOfRoundaboutExit = t
                 self.roundaboutApproachStart = None
-                self.teleport = TeleportAndFifthBoardStateMachine()    # fresh timers
-                self._go(State.TELEPORT, t)
+                self._go(State.LANE_FOLLOW, t)
             return linear, angular
 
         if self.state == State.TELEPORT:
@@ -260,5 +277,24 @@ class DrivingStateMachine:
                 self.follower.pid.reset()          # old steering memory is wrong at the new spot
                 self.crosswalk_hits = 0
             return linear, angular
+
+        if self.state == State.LOOK_AT_FOURTH_BOARD:
+            TURN_T = 2.0      # seconds turning right (about 45 degrees at 0.4 rad/s), tune this
+            HOLD_T = 2.0      # seconds holding still, reading
+            e = t - self.t_mark
+            if e < TURN_T:                                   # turn right
+                return 0.0, -0.4
+            if e < TURN_T + HOLD_T:                          # hold still and read
+                banner, _ = extract_banner(frame, 5000)
+                if banner is not None:
+                    self.fourthVoter.add(self.reader.read(banner), t)
+                return 0.0, 0.0
+            if e < 2 * TURN_T + HOLD_T:                      # turn back
+                return 0.0, 0.4
+            self.fourthResult = self.fourthVoter.best()
+            self.fourthBoardDone = True
+            self.teleport = TeleportAndFifthBoardStateMachine()    # fresh timers
+            self._go(State.TELEPORT, t)                             # then teleport on to the fifth board
+            return 0.0, 0.0
 
         return 0.0, 0.0   # DONE

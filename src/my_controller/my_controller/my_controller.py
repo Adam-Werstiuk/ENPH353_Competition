@@ -49,8 +49,9 @@ class MyController(Node):
         self.follower = LaneFollower()
         # Decision layer: crosswalk, pedestrian, truck and roundabout logic. Shares the lane follower so the
         # pid.reset() calls after the board trackers hand control back also reset it.
-        self.sm = DrivingStateMachine(crosswalk_detector=isCrosswalkAhead, nHits=4, follower=self.follower)
         self.reader = CharReader()
+        self.sm = DrivingStateMachine(crosswalk_detector=isCrosswalkAhead, nHits=4,
+                                      follower=self.follower, reader=self.reader)
         
         self.voter = BoardVoter(timeout=BOARD_TIMEOUT)
 
@@ -145,6 +146,10 @@ class MyController(Node):
             return
 
         override = self.tracker.step(frame, t, self.last_angular)
+
+        if self.sm.fourthResult:
+            self.submit_value(self.sm.fourthResult)
+            self.sm.fourthResult = None
 
         # third tracker starts watching for the big right turn once the second-board scan (started by right turn #2) is over,
         # not after N submissions: a missed board shifts the submission count and the big turn went by before it reached 2
