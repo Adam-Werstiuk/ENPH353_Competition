@@ -33,7 +33,7 @@ BOARD_TIMEOUT = 3.0        # seconds without a board before its vote is submitte
 
 # Clue number the fifth board (the MOTIVE board read after the teleport) is submitted under, whatever was submitted before.
 # The scorer numbers clues by their row in clues.csv: 1 SIZE, 2 CRIME, 3 PLACE, 4 WEAPON, 5 VICTIM, 6 TIME, 7 MOTIVE, 8 BANDIT.
-FIFTH_BOARD_CLUE_ID = 7
+FIFTH_BOARD_CLUE_ID = 6
 
 
 SHOW_DEBUG = True          # show the debug video window

@@ -235,7 +235,7 @@ class DrivingStateMachine:
             return 0.0, 0.0
 
         if self.state == State.CROSSWALK_CROSS: # tested 
-            if t - self.t_mark > 1.8:
+            if t - self.t_mark > 2.25:
                 self.crosswalkDone = True
                 self._go(State.LANE_FOLLOW, t)
             return 1.0, 0.0
@@ -300,7 +300,7 @@ class DrivingStateMachine:
             HOLD_T = 2.0      # seconds holding still, reading
             e = t - self.t_mark
             if e < TURN_T:                                   # turn right
-                return 0.0, -0.4
+                return -0.2, -0.4
             if e < TURN_T + HOLD_T:                          # hold still and read
                 banner, _ = extract_banner(frame, 5000)
                 if banner is not None:

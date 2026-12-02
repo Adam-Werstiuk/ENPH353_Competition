@@ -14,10 +14,10 @@ BOARD_LOOK_TIME = 6.0         # seconds after the turn to wait for a board to ap
 # Sequence: settle, drive forward, turn left, hold and read, turn back
 SETTLE_TIME = 0.5
 FORWARD_SPEED = 0.2           # m/s
-FORWARD_TIME = 0.0            # seconds
-LEFT_TURN_DEG = -15.0          # how far to turn left
+FORWARD_TIME = 0.2            # seconds
+LEFT_TURN_DEG = 20.0          # how far to turn left
 TURN_SPEED = 0.4              # rad/s
-SCAN_MIN_AREA = 5000
+SCAN_MIN_AREA = 3500
 HOLD_TIME = 2.0               # seconds held still, reading the board
 
 
@@ -127,8 +127,15 @@ class ThirdBoardTracker:
 
     def do_hold(self, frame, t):
         banner, board = extract_banner(frame, SCAN_MIN_AREA)
-        if banner is not None:
-            self.voter.add(self.reader.read(banner), t)
+        if banner is None:
+            area = None if board is None else int(board['area'])
+            self.log(f'hold: no banner (board area {area})')
+        else:
+            value = self.reader.read(banner)
+            self.log(f'hold: read {value}')
+            if value is None:
+                cv2.imwrite('failed_banner.png', banner)    # add "import cv2" at the top
+            self.voter.add(value, t)
 
         if t - self.t_mark >= HOLD_TIME:
             self.result = self.voter.best()
