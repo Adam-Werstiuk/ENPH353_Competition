@@ -10,9 +10,10 @@ import numpy as np
 from .lane_follower import LaneFollower
 from .detectors import isCrosswalkAhead, crosswalkAngle, resetPedestrianWait, isCrosswalkClear, isRoundaboutOpen, whiteLineAngle
 from .roundabout_state import RoundaboutStateMachine, Roundabout_State
-
+from .teleportState import Teleport_State, TeleportAndFifthBoardStateMachine
 
 class State(Enum):
+
     WAIT = auto()             # before the start signal
     LANE_FOLLOW = auto()      # normal driving on the road
     CROSSWALK_ALIGN = auto()  # stopped, turning in place until the crosswalk stripes are horizontal in the image
@@ -21,6 +22,7 @@ class State(Enum):
     APPROACH_ROUNDABOUT = auto()  # stopped linearly, turning left until the white border line of the roundabout entrance is horizontal
     TRUCK_DETECTION = auto() # robot stops at the roundabout entrance and waits for the truck 
     ROUNDABOUT = auto() # robot drives through the roundabout 
+    TELEPORT = auto()         # teleport to the dirt-road landing and line up with the fifth board (see teleportState.py)
     DONE = auto()
 
 
@@ -73,13 +75,13 @@ class DrivingStateMachine:
         self.roundaboutApproachStart = None       # time the third board was read / the big turn finished (None = not yet)
         self.roundaboutDone = False               # there is only one roundabout: once through it, never look for it again
         self.roundabout = None                    # the RoundaboutStateMachine, created fresh each time we enter ROUNDABOUT
+        self.teleport = None                      # the TeleportAndFifthBoardStateMachine, created when we leave the roundabout
 
         #truck stuff 
         self.truckWasNear = False # where is the truck (used by isRoundaboutOpen)
         self.truckGoneCount = 0   # consecutive frames with no truck motion since it was last near (used by isRoundaboutOpen)
         self.truckSettleSec = truckSettleSec      # after stopping, ignore motion for this long (the braking itself looks like motion)
         self.truckTimeoutSec = truckTimeoutSec    # give up waiting for a gap and go anyway after this long
-
 
         #General state stuff 
         self.state = State.WAIT
@@ -246,7 +248,17 @@ class DrivingStateMachine:
             if self.roundabout.state == Roundabout_State.DONE:
                 self.roundaboutDone = True
                 self.roundaboutApproachStart = None
-                self._go(State.LANE_FOLLOW, t)
+                self.teleport = TeleportAndFifthBoardStateMachine()    # fresh timers
+                self._go(State.TELEPORT, t)
+            return linear, angular
+
+        if self.state == State.TELEPORT:
+            # hand the driving to the teleport machine (teleport, line up with the fifth board, read it)
+            before = self.teleport.state
+            linear, angular = self.teleport.step(frame, t)
+            if before == Teleport_State.TELEPORT and self.teleport.state != Teleport_State.TELEPORT:
+                self.follower.pid.reset()          # old steering memory is wrong at the new spot
+                self.crosswalk_hits = 0
             return linear, angular
 
         return 0.0, 0.0   # DONE
