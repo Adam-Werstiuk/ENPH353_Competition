@@ -6,7 +6,7 @@ from .board_voter import BoardVoter
 
 # ---------------- Settings (tune these) ----------------
 # Trigger: a big right turn, then a board in view
-RIGHT_TURN_DEG = 140.0        # heading change that counts as the turn
+RIGHT_TURN_DEG = 100.0        # heading change that counts as the turn
 TURN_WINDOW = 8.0             # seconds of history used to spot the turn
 TRIGGER_MIN_AREA = 6000       # board must be at least this big (px) to trigger
 BOARD_LOOK_TIME = 6.0         # seconds after the turn to wait for a board to appear

@@ -183,7 +183,7 @@ class DrivingStateMachine:
                     self.leftTurnStart = None
 
             # after the roundabout: go and look at the fourth board (once)
-            if self.roundaboutDone and not self.fourthBoardDone and t - self.timeOfRoundaboutExit >= 2.0:
+            if self.roundaboutDone and not self.fourthBoardDone and angular < 0.05 and angular > -0.05 and t - self.timeOfRoundaboutExit >= 4:
                 self._go(State.LOOK_AT_FOURTH_BOARD, t)
                 return 0.0, 0.0
 
