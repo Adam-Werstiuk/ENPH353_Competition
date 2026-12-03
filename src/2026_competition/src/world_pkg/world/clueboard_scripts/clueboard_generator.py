@@ -36,7 +36,7 @@ def loadCrimesProfileCompetition(script_folder_path):
                  place:value,motive:value,
                  weapon:value,bandit:value]
     '''
-    URL = "htt1ps://phas.ubc.ca/~miti/ENPH353/ENPH353Clues.csv"
+    URL = "https://phas.ubc.ca/~miti/ENPH353/ENPH353Clues.csv"
 
     print("Loading clues ...")
     response = None

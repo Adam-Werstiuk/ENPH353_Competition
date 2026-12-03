@@ -5,7 +5,7 @@ import numpy as np
 # lighter/different blue or an odd viewing angle can use its own values without touching the others.
 DEFAULT_LOWER_BLUE = (100, 120, 40)    # HSV lower bound (OpenCV hue 0-179: blue is about 120; saturation, value)
 DEFAULT_UPPER_BLUE = (135, 255, 255)   # HSV upper bound
-DEFAULT_MIN_ASPECT = 1.3               # smallest width/height ratio of the board's bounding box
+DEFAULT_MIN_ASPECT = 1.0               # smallest width/height ratio of the board's bounding box
 DEFAULT_MAX_ASPECT = 2.2               # largest width/height ratio
 
 
